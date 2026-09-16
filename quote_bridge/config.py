@@ -9,7 +9,7 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BACKEND_DIR / "data"
-FRONTEND_DIST = BACKEND_DIR.parent / "frontend" / "dist"
+FRONTEND_DIST = BACKEND_DIR.parent / "frontend" / "build"
 
 ITEMS_CACHE = DATA_DIR / "items.json"
 ITEMS_CSV = DATA_DIR / "items.csv"

@@ -74,7 +74,7 @@ def allow_page_origin(response):
 @app.route("/", defaults={"path": ""})
 @app.route("/<page:path>")
 def index(path):
-    """The built React app (frontend/dist): its files as they are, and index.html
+    """The built React app (frontend/build): its files as they are, and index.html
     for the page itself."""
     if path and (FRONTEND_DIST / path).is_file():
         return send_from_directory(FRONTEND_DIST, path)
