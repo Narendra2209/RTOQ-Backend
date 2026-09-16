@@ -104,6 +104,10 @@ def status():
             "warehouse": MYOB_WAREHOUSE,
             "order_type": QUOTE_ORDER_TYPE,
             "sync": store._sync_state,
+            # So a page that is being blocked can show which address this backend
+            # actually lets in, instead of it being a guess. Empty means same-origin
+            # only, which is right locally and wrong once the page is hosted apart.
+            "allowed_origins": FRONTEND_ORIGINS,
         }
     )
 
