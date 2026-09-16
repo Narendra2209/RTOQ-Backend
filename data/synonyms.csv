@@ -1,0 +1,36 @@
+customer_says,catalogue_says,note
+custom orb,corodek,confirmed by owner
+corrugated,corodek,confirmed by owner
+corro,corodek,confirmed by owner
+trimdek,5-rib,confirmed by owner
+trim deck,5-rib,confirmed by owner
+klip-lok,clip lock,confirmed by owner
+kliplok,clip lock,confirmed by owner
+roof screw,SDN4M6050-MF-P,confirmed by owner - code prefix; the colour picks the exact screw
+roofing screw,SDN4M6050-MF-P,confirmed by owner - code prefix; the colour picks the exact screw
+metal fascia,code:FASBCB,confirmed by owner - fascia board (never fascia cover); the colour picks the exact code
+fascia board,code:FASBCB,confirmed by owner - fascia board; the colour picks the exact code
+fascia,fascia board,confirmed by owner - fascia means fascia board (FASBCB); never fascia cover (FASCCB)
+roof batten,code:BATTENTC-,confirmed by owner - True Core battens BATTENTC-6 / BATTENTC-7.5 even when the report says zinc or Zincalume; pick 6 m or 7.5 m by the stock-length rule
+batten screw,SDH312040-MF,confirmed by owner
+batten zip,SDH312040-MF,confirmed by owner
+sisalation,RP-51MR-60,confirmed by owner
+sisolation,RP-51MR-60,confirmed by owner
+internal cast corner,CASINT90DCOL,confirmed by owner - the colour picks the exact code
+internal cast angle,CASINT90DCOL,confirmed by owner - the colour picks the exact code
+external cast corner,CASEXT90DCOL,confirmed by owner - the colour picks the exact code
+external cast angle,CASEXT90DCOL,confirmed by owner - the colour picks the exact code
+hand rail,IGNORE,confirmed by owner - never quoted
+handrail,IGNORE,confirmed by owner - never quoted
+cb,colorbond,general - remove if wrong
+zinc,zincalume,general - remove if wrong
+zincalume,zinc,general - remove if wrong
+dp,downpipe,general - remove if wrong
+dia,round,general - remove if wrong
+tek,sds,general - remove if wrong
+rain head,rainhead,general - remove if wrong
+valley iron,valley,general - remove if wrong
+ali,aluminium,general - remove if wrong
+alu,aluminium,general - remove if wrong
+roofing,roof,general - remove if wrong
+cut,girth,"general - on roof reports ""300 cut 3 bend"" means 300 girth, 3 folds"

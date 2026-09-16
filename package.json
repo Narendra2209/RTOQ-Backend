@@ -1,0 +1,19 @@
+{
+  "name": "quote-bridge-backend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Quote Bridge backend: reads a PDF on this computer, matches MYOB item codes, creates the quote.",
+  "scripts": {
+    "dev": "node server.mjs --dev",
+    "build": "next build",
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@next/env": "^15.5.4",
+    "next": "^15.5.4",
+    "pdfjs-dist": "4.10.38",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  }
+}

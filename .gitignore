@@ -1,0 +1,15 @@
+# This file must live in backend/ itself: when backend/ is its own git repo the
+# .gitignore one folder up is outside it and does nothing.
+
+.venv/
+__pycache__/
+*.pyc
+
+# Settings with passwords and keys. Set these in the Render dashboard instead.
+.env
+.env.backup
+
+# Left over from the unused Next.js backend (the real one is Flask/server.py):
+# 404 MB that must not go anywhere near the repo.
+node_modules/
+.next/

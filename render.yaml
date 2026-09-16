@@ -1,0 +1,52 @@
+# Render blueprint for the RTOQ-Backend repo (this folder is that repo's root).
+# The API only: the page is the separate RTOQ-Frontend static site, which calls in
+# from its own address. That address must be set as FRONTEND_ORIGIN or the browser
+# will block every answer.
+services:
+  - type: web
+    name: rtoq-backend
+    runtime: python
+    # "free" works for trying it out, but it sleeps after 15 minutes idle and 512 MB
+    # is tight for a 30,000-item catalogue plus reading a PDF.
+    plan: starter
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    # One worker on purpose: the item catalogue, the sync progress and the MYOB login
+    # all live in this process's memory, and MYOB only allows a few API logins at once,
+    # so a second worker would hold its own copy of each. Threads handle the waiting.
+    # The timeout covers a big PDF and MYOB's own 180s call timeout.
+    startCommand: gunicorn wsgi:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 300
+    # Reads local state only, so Render's checks don't use up MYOB API logins.
+    healthCheckPath: /api/status
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.0"
+
+      # The static site's address, e.g. https://rtoq-frontend.onrender.com
+      # (no slash on the end). Fill this in after the frontend is deployed.
+      - key: FRONTEND_ORIGIN
+        sync: false
+
+      # sync: false = "ask me in the dashboard", so no password is ever in this repo.
+      - key: MYOB_BASE_URL
+        sync: false
+      - key: MYOB_AUTH_MODE
+        value: cookie
+      - key: MYOB_USERNAME
+        sync: false
+      - key: MYOB_PASSWORD
+        sync: false
+      - key: MYOB_COMPANY
+        sync: false
+      - key: MYOB_BRANCH
+        sync: false
+      - key: MYOB_WAREHOUSE
+        sync: false
+      - key: MYOB_CLIENT_ID
+        sync: false
+      - key: MYOB_CLIENT_SECRET
+        sync: false
+      - key: MYOB_ENDPOINT_VERSION
+        value: "20.200.001"
+      - key: QUOTE_ORDER_TYPE
+        value: QT
