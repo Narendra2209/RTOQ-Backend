@@ -30,8 +30,10 @@ services:
       # sync: false = "ask me in the dashboard", so no password is ever in this repo.
       - key: MYOB_BASE_URL
         sync: false
+      # This account uses oauth, so MYOB_CLIENT_ID and MYOB_CLIENT_SECRET below
+      # are required, not optional.
       - key: MYOB_AUTH_MODE
-        value: cookie
+        value: oauth
       - key: MYOB_USERNAME
         sync: false
       - key: MYOB_PASSWORD
@@ -39,14 +41,14 @@ services:
       - key: MYOB_COMPANY
         sync: false
       - key: MYOB_BRANCH
-        sync: false
+        value: METFOLD
       - key: MYOB_WAREHOUSE
-        sync: false
+        value: SUNBURY
       - key: MYOB_CLIENT_ID
         sync: false
       - key: MYOB_CLIENT_SECRET
         sync: false
       - key: MYOB_ENDPOINT_VERSION
-        value: "20.200.001"
+        value: "24.200.001"
       - key: QUOTE_ORDER_TYPE
         value: QT
