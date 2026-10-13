@@ -213,17 +213,26 @@ class Catalogue:
 
     # -- query ---------------------------------------------------------------
     def _groups(self, text):
-        """Query words as groups of alternatives; each group scores once."""
+        """Query words as groups of alternatives; each group scores once. Where mappings
+        overlap, the longest applies: "roofing screw 12x65" (the 65 mm screws) over
+        "roofing screw" (the 50 mm ones)."""
         qt = tokens(text)
-        used, groups, pins = set(), [], set()
-        for say, cat, pin in self.synonyms:
+        found = []
+        for order, (say, cat, pin) in enumerate(self.synonyms):
             n = len(say)
             for k in range(len(qt) - n + 1):
                 if tuple(qt[k:k + n]) == say:
-                    used.update(range(k, k + n))
-                    pins |= pin
-                    if cat:
-                        groups.append(frozenset(cat | (set(say) if n == 1 else set())))
+                    found.append((-n, order, k))
+        used, groups, pins = set(), [], set()
+        for neg_n, order, k in sorted(found):
+            say, cat, pin = self.synonyms[order]
+            span = set(range(k, k - neg_n))
+            if span & used:
+                continue
+            used |= span
+            pins |= pin
+            if cat:
+                groups.append(frozenset(cat | (set(say) if neg_n == -1 else set())))
         for k, t in enumerate(qt):
             if k not in used:
                 groups.append(frozenset([t]))
@@ -302,8 +311,12 @@ class Catalogue:
 
         qset = set().union(*groups) if groups else set()
         ranked = sorted(scores.items(), key=lambda p: -p[1])[: top * 10]
-        # equal scores: prefer the item with the least left unexplained ("slotted" over "non slotted")
-        ranked.sort(key=lambda p: (-round(p[1], 6), sum(self.idf[t] for t in self.toks[p[0]] if t not in qset)))
+        # equal scores: an item in the default colour first when the line names no colour
+        # (quoting._default_colour), then the item with the least left unexplained
+        # ("slotted" over "non slotted")
+        prefer = set() if line.get("colour") else set(tokens(str(line.get("_default_colour") or "")))
+        ranked.sort(key=lambda p: (-round(p[1], 6), not prefer & self.toks[p[0]],
+                                   sum(self.idf[t] for t in self.toks[p[0]] if t not in qset)))
 
         picked = [self._pos[id(it)] for it in exact]
         picked += [i for i, _ in ranked if i not in picked]

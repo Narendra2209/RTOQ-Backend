@@ -62,12 +62,15 @@ _CUTS_IN_TEXT = re.compile(r"\b\d+\s*[/@]\s*\d+(?:\.\d+)?\b")
 def _query_line(ln):
     """The line as a catalogue query. Its cut list is kept in cut_lengths, so the cuts
     are taken out of the description ("44/5500", "6500mm"): they are lengths the item is
-    cut to, not sizes of the item. "300 cut" on a flashing is its girth."""
-    desc = str(ln.get("description") or "")
+    cut to, not sizes of the item. "300 cut" on a flashing is its girth. A work order's
+    line is matched on its words without another code list's codes (match_text)."""
+    desc = str(ln.get("match_text") or ln.get("description") or "")
     for _, mm in CUT_LENGTHS.findall(str(ln.get("cut_lengths") or "")):
         metres = re.escape(f"{int(mm) / 1000:g}")
         desc = re.sub(rf"(?<![\d.]){mm}\s*mm\b|(?<![\d.]){metres}\s*(?:m|mtrs?|metres?)\b", " ", desc, flags=re.I)
     desc = _CUTS_IN_TEXT.sub(" ", desc)
+    # "Sisalation (72Sqm cover)": how much a roll covers, not a size of the item
+    desc = re.sub(r"\(\s*\d+(?:\.\d+)?\s*(?:sq\.?\s*m|sqm|m2|m²)\s*cover\s*\)", " ", desc, flags=re.I)
     desc = re.sub(r"\b(\d{2,4})\s*(?:mm\s*)?cut\b(?!\s*(?:list|to|lengths?))", r"\1 girth", desc, flags=re.I)
     desc = re.sub(r"[\s,;-]+$", "", re.sub(r"\s+", " ", desc)).strip()
     return dict(ln, description=desc)
@@ -83,7 +86,8 @@ SAID_FIELDS = ("description", "thickness", "girth_mm", "folds", "length_mm")
 # "single flashing 400 cut 5 bend"), so these words don't count against a custom flashing.
 FLASHING_USES = {"barge", "apron", "capping", "cap", "parapet", "soaker", "sill", "head", "wall",
                  "hip", "ridge", "valley", "transition", "junction", "side", "change",
-                 "single", "step", "boundary", "chimney", "gable"}
+                 "single", "step", "boundary", "chimney", "gable",
+                 "lead"}  # "Step Flashing (Lead Flashing) 350cut 4bend": folded, so a custom flashing
 
 COLOUR_WORDS = frozenset(t for c in COLOURS for t in tokens(c))
 MATERIAL_OF = {"colorbond": "colorbond", "zincalume": "zinc", "zinc": "zinc", "galvanised": "galvanised",
@@ -141,7 +145,9 @@ def _custom_flashing(ln, have):
 
 
 def _without(words, phrases):
-    """`words` with every occurrence of each phrase (a tuple of words) taken out."""
+    """`words` with every occurrence of each phrase (a tuple of words) taken out, the
+    longest first ("roofing screw 12x50" before "roofing screw")."""
+    phrases = sorted(phrases, key=len, reverse=True)
     out, k = [], 0
     while k < len(words):
         for p in phrases:
@@ -173,7 +179,10 @@ class _Query:
         self.asked = (set(self.full).union(*self.groups) | set(tokens(self.product))
                       | SAME_KIND.get(self.product, frozenset()))
         self.colour_words = _colours()
-        self.colours = set(tokens(str(ln.get("colour") or ""))) & self.colour_words
+        # the default colour only chooses between colours: it isn't a word the line says
+        self.default_colour = not ln.get("colour") and bool(ln.get("_default_colour"))
+        colour = ln.get("colour") or ln.get("_default_colour") or ""
+        self.colours = set(tokens(str(colour))) & self.colour_words
         materials = [MATERIAL_OF[t] for t in tokens(str(ln.get("material") or "")) if t in MATERIAL_OF]
         self.material = materials[0] if materials else None
         self.finish = self.asked & (FINISHES | SPECIALS)
@@ -202,7 +211,7 @@ def _fit(q, item):
     if custom:
         groups = [g for g in groups if not g <= FLASHING_USES]
 
-    total = got = 0.0
+    total = got = said_total = 0.0
     for alts in groups:
         weight, hit = 0.0, False
         for t in alts:
@@ -218,9 +227,16 @@ def _fit(q, item):
         if weight:
             if alts not in said_groups:
                 weight *= 0.5
+            else:
+                said_total += weight
             total += weight
             got += weight if hit else 0.0
     share = got / total if total else (1.0 if pinned else 0.0)
+    if mapped and not said_total:
+        # the owner's mapping accounts for all the line itself says; what it only took
+        # from elsewhere in the document (the gutter's Quad on a cast corner) can't count
+        # against the item it maps to
+        share = 1.0
 
     asked = q.asked | {w for p in mapped for w in p}
     desc = {w for w in tokens(item.get("desc", "")) if cat.idf.get(w)}
@@ -235,7 +251,9 @@ def _penalty(q, item, desc, asked, pinned, custom):
     finish or profile from the line, and what to tell the person about it."""
     p, wrong = 1.0, []
     cls = set(tokens(str(item.get("class") or "")))
-    colours = desc & q.colour_words
+    # against the default colour only a real Colorbond colour counts: the words learnt from
+    # the catalogue take in some that aren't ("CLASS 3" on screws coded -MF)
+    colours = desc & (COLOUR_WORDS if q.default_colour else q.colour_words)
     if q.colours and colours and not q.colours & colours:
         p *= 0.5
         wrong.append("its colour is different")
@@ -275,12 +293,30 @@ def _penalty(q, item, desc, asked, pinned, custom):
     return p, wrong
 
 
+DEFAULT_COLOUR = "Monument"
+# no colour on these: a zinc valley or a galv barge mitre stays zinc or galv
+UNCOLOURED = re.compile(r"zinc|galv|\bzin\b|\bgal\b|alumin|stainless|copper|pvc|unicote|\bali\b|\balu\b|\bmill\b",
+                        re.I)
+
+
+def _default_colour(ln):
+    """A line with no colour ("TBA", or none given) is quoted in Monument, the owner's
+    default, instead of whichever colour comes first. Kept apart from the line's own
+    colour: it picks between colours of an item and nothing else."""
+    if ln.get("colour") or ln.get("codes") is not None:
+        return
+    text = " ".join(str(ln.get(k) or "") for k in ("description", "material"))
+    if not UNCOLOURED.search(text):
+        ln["_default_colour"] = DEFAULT_COLOUR
+
+
 def match_lines(lines):
     """Shortlist each line in the catalogue and pre-fill the item that fits it best
     (marked unsure, so a person checks it), quoted in the item's own unit. A code written
     on the document itself is taken as it is.
     Returns (lines, warning)."""
     for i, ln in enumerate(lines):
+        _default_colour(ln)
         ln["index"] = i
         ln["candidates"] = store.candidates(_query_line(ln))
         ln["code"] = None
@@ -292,12 +328,55 @@ def match_lines(lines):
     cat = store._catalogue
     for ln in lines:
         _pick(ln, cat)
+        default = ln.pop("_default_colour", None)
+        item = cat.get(ln["code"]) if ln.get("code") and default else None
+        if item and default.lower() in str(item.get("desc") or "").lower() and ln.get("match_reason"):
+            reason = ln["match_reason"]
+            note = f"colour not given, {default} taken"
+            ln["match_reason"] = (f"{reason[:-len(': check it')]}; {note}: check it" if reason.endswith(": check it")
+                                  else f"{reason}; {note}")
         ln["fit_quantity"] = ln.get("quantity")
     return lines, None
 
 
+def _worked_out(ln, cat):
+    """Codes orders.py worked out from the document's layout (a code on a work order, a
+    flashing's colour, girth and folds, a sump's size band): codes[0] filled in when
+    code_fill says so, every one of them offered first. False if there are none."""
+    codes, reason, fill = ln.pop("codes", None), ln.pop("code_reason", ""), ln.pop("code_fill", None)
+    if codes is None:
+        return False
+    items = [it for it in (cat.get(c) for c in codes) if it]
+    if items:
+        have = {it["code"] for it in items}
+        ln["candidates"] = [cat._cand(it) for it in items] + [c for c in ln["candidates"] if c["code"] not in have]
+    if not items and not reason:
+        return False
+    ln["match_reason"] = reason
+    if items and fill:
+        ln["code"], ln["match_confidence"] = items[0]["code"], fill
+        _fit_unit(ln, items[0])
+    return True
+
+
+LINE_UNITS = {"EA", "EACH", "LM", "M", "QTY", "NO", "NOS", "PCS"}
+
+
+def _only_code(ln, cat):
+    """A line that is a code and nothing else ("BSQUASH", "CLOKCLIP — EA"). Codes made of
+    letters alone are left to scoring elsewhere, since many are words as well, but written
+    in capitals on a line of their own they are the code."""
+    words = [w for w in re.findall(r"[A-Za-z0-9.\-/]+", str(ln.get("description") or ""))
+             if w.upper() not in LINE_UNITS]
+    if len(words) == 1 and words[0].isupper() and cat.get(words[0]):
+        return [cat.get(words[0])]
+    return []
+
+
 def _pick(ln, cat):
-    named = cat.codes_in(ln.get("description"))
+    if _worked_out(ln, cat):
+        return
+    named = cat.codes_in(ln.get("description")) or _only_code(ln, cat)
     if named:
         ln["code"], ln["match_confidence"] = named[0]["code"], "high"
         ln["match_reason"] = "Code written on the document"
@@ -330,6 +409,18 @@ def _pick(ln, cat):
             ln["match_reason"] = "Nothing in the catalogue is close to this line: pick one from the list"
         return
     tied = [f for f in fits if f[0] >= best - PREFILL_TIE]
+    if q.material in ("zinc", "galvanised") and not q.colours:
+        # a zinc or galv line ("S50T-ZIN") never gets a coloured item picked at random
+        bare = [f for f in tied if not COLOUR_WORDS & set(tokens(f[4].get("desc", "")))]
+        if not bare:
+            ln["match_reason"] = f"It says {q.material}, but the items that fit are coloured: pick one from the list"
+            return
+        tied = bare
+    if q.default_colour:
+        # nothing said about colour or material: of the items that fit as well, the one in
+        # the default colour (BARMLHCOL-MO, not BARMLHGAL)
+        coloured = [f for f in tied if q.colours & set(tokens(f[4].get("desc", "")))]
+        tied = coloured or tied
     # the plain one: whatever it has that the line doesn't mention, every other equally
     # good item has too
     plain = [f for f in tied if all(f[1] <= g[1] for g in tied)]

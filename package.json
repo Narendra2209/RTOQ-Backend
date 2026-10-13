@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Quote Bridge backend: reads a PDF on this computer, matches MYOB item codes, creates the quote.",
   "scripts": {
-    "dev": "node server.mjs --dev",
-    "build": "next build",
-    "start": "node server.mjs"
+    "setup": "python -m pip install -r requirements.txt",
+    "dev": "python server.py",
+    "start": "python server.py"
   },
   "dependencies": {
     "@next/env": "^15.5.4",

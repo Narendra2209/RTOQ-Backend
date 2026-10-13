@@ -29,6 +29,7 @@ Photos and scanned PDFs have no text in them and can't be read this way.
 """
 
 import io
+import logging
 import re
 
 from .matching import tokens
@@ -37,6 +38,10 @@ try:
     import pdfplumber
 except ImportError:  # the message below says what to install
     pdfplumber = None
+
+# "Could not get FontBBox from font descriptor" for every page of some estimation
+# reports: the text still reads fine, so it's only noise in the backend window
+logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
 
 class UnreadableDocument(Exception):
@@ -157,7 +162,8 @@ PRODUCTS = [
     ("over strap", r"over\s*straps?"),
     ("bracket", r"brackets?"),
     ("corner", r"corners?|\bangles?\b"),
-    ("screw", r"screws?|\bteks?\b"),
+    # "Battens Zips" are the batten screws, not battens
+    ("screw", r"screws?|\bteks?\b|\bzips?\b"),
     ("rivet", r"rivets?"),
     ("sisalation", r"sisalation|sisolation|sarking|anticon|\bfoil\b|insulation\s*blanket"),
     ("batten", r"battens?"),
@@ -328,6 +334,28 @@ def _covered(line, covered):
     except (TypeError, ValueError):
         return False
     return any(abs(qty - t) <= max(0.05, t * 0.01) for t in covered.get(line["_family"] or line["product"], ()))
+
+
+# sizes and fold talk, which a summary and its cutting list word differently
+_SIZE_WORDS = {"wide", "deep", "high", "long", "mm", "x", "girth", "cut", "bend", "bends", "fold", "folds", "tba"}
+
+
+def _plain_words(text):
+    return {w for w in re.findall(r"[a-z]+", str(text or "").lower()) if w not in _SIZE_WORDS}
+
+
+def _part_covered(line, parts):
+    """Is a summary figure one part of an item on the cutting list? A report sums a box
+    gutter by size ("Box Gutter 600wide x 300deep  12.00 m", "300wide x 150deep  2.60 m")
+    and cuts it as one ("Box gutter 600 Cut 4 bend - 2/6000, 1/2600"). Only when the
+    summary names nothing the cut list doesn't: a "Box Gutter Board" is its own item."""
+    try:
+        qty = float(line["quantity"])
+    except (TypeError, ValueError):
+        return False
+    family, words = line["_family"] or line["product"], _plain_words(line["description"])
+    return any(fam == family and words and words <= label and any(abs(qty - g) <= max(0.05, g * 0.01) for g in groups)
+               for fam, label, groups in parts)
 COUNT_WORDS = re.compile(r"\b(?:sheets?|pieces|pcs|lengths?|no\.?|qty|items?)\b", re.I)
 LABELLED = re.compile(r"^([A-Za-z][A-Za-z0-9 /&().'+-]{0,48}?)\s*[:=]\s*(.+)$")
 MEASURE = re.compile(rf"^({NUM})\s*({UNIT_WORD}){UNIT_END}\.?\s*(.*)$", re.I)
@@ -465,7 +493,9 @@ def _clean_cell(c):
 # --------------------------------------------------------------------------
 
 FIELD_LABELS = {
-    "customer": [r"customer\s*name", r"client\s*name", r"customer", r"client", r"company(?:\s*name)?",
+    # "Report For Company:  SKY VIEW ROOFING" on the estimation reports
+    "customer": [r"customer\s*name", r"client\s*name", r"report\s*for\s*company", r"report\s*for",
+                 r"prepared\s*for", r"customer", r"client", r"company(?:\s*name)?",
                  r"builder", r"bill\s*to", r"account\s*name", r"attention", r"attn", r"from"],
     "site_address": [r"site\s*address", r"job\s*address", r"project\s*address", r"property\s*address",
                      r"delivery\s*address", r"deliver\s*to", r"job\s*site", r"site", r"address"],
@@ -478,6 +508,19 @@ FIELD_LABELS = {
 _FIELD_RX = {f: [re.compile(rf"^(?:{lab})\s*(?:[:#]|\s-\s)\s*(?P<v>.+)$", re.I) for lab in labs]
              for f, labs in FIELD_LABELS.items()}
 _FIELD_ONLY = {f: [re.compile(rf"^(?:{lab})\s*:$", re.I) for lab in labs] for f, labs in FIELD_LABELS.items()}
+# Labels written with no colon at all ("Site Address 9 KINGSTON BOULEVARD", "Delivery Address
+# 78 Verday Boulevard, Tarneit"): only these, and only with an address after them
+_BARE_LABELS = {"site_address": [r"site\s*address", r"job\s*address", r"project\s*address", r"property\s*address",
+                                 r"delivery\s*address"]}
+_FIELD_BARE = {f: [(FIELD_LABELS[f].index(lab), re.compile(rf"^(?:{lab})\s+(?P<v>.+)$", re.I)) for lab in labs]
+               for f, labs in _BARE_LABELS.items()}
+_ADDRESS_START = re.compile(r"^(?:lot|unit|shop|factory|level)\b|^\d", re.I)
+# the next label on the same line ends a value ("JMP Roofing & Plumbing Pty Ltd SO NUMBER",
+# "21 DARRYN STREET, SUNBURY, VIC, 3429 DELIVERY TIME")
+_NEXT_LABEL = re.compile(r"\s+(?:(?:SO|PO|QT|JOB)\s*(?:NUMBER|NO\.?|#)|DELIVERY\s+(?:DATE|TIME)|DISPATCH\b"
+                         r"|(?:Ph|Phone|Mob|Mobile|Tel|E-?mail|Date|Contact|Account)\s*:)", re.I)
+# the suburb on the line under a site address ("HOPPERS CROSSING", "Tarneit VIC 3029")
+_SUBURB = re.compile(r"^[A-Za-z][A-Za-z' .-]{2,40}?(?:,?\s+(?:VIC|NSW|QLD|SA|WA|TAS|NT|ACT))?(?:,?\s+\d{4})?$")
 
 # A value that is only another label ("Customer:  Email:") is not a value.
 _JUST_A_LABEL = re.compile(r"^(?:e-?mail(?:\s*address)?|phone|ph|mobile|mob|tel|fax|date|address|abn|acn|name"
@@ -487,7 +530,7 @@ _JUST_A_LABEL = re.compile(r"^(?:e-?mail(?:\s*address)?|phone|ph|mobile|mob|tel|
 
 def _field_value(field, value):
     v = re.sub(r"<[^>]*>|\S+@\S+", " ", value)
-    v = re.sub(r"\s+", " ", v).strip(" ,;:-")
+    v = _NEXT_LABEL.split(re.sub(r"\s+", " ", v), 1)[0].strip(" ,;:-")
     if not v or len(v) > 120 or _JUST_A_LABEL.match(v):
         return ""
     if field == "reference":
@@ -510,6 +553,7 @@ class _Doc:
         self.carry = False        # at the top of a new page: a cut list may continue
         self.drawing = False      # the rest of this page is a drawing, not lines to quote
         self.table_line = None    # the last item read from a table, for the cut lengths under it
+        self.address_read = False  # the line before was a site address: its suburb may follow
         self.order = 0
 
     def new_page(self):
@@ -520,6 +564,7 @@ class _Doc:
     def _fields(self, cells):
         texts = [c[2] for c in cells]
         hit = False
+        self.address_read = False
         for i, cell in enumerate(texts):
             for field, patterns in _FIELD_RX.items():
                 for prio, rx in enumerate(patterns):
@@ -533,9 +578,32 @@ class _Doc:
                     if v:
                         self.order += 1
                         self.found[field].append((prio, self.order, v))
+                        self.address_read = field == "site_address"
                         hit = True
                     break
+            for field, patterns in _FIELD_BARE.items():
+                for prio, rx in patterns:
+                    m = rx.match(cell)
+                    v = _field_value(field, m.group("v")) if m else ""
+                    if v and (STREET.search(v) or _ADDRESS_START.match(v)):
+                        self.order += 1
+                        self.found[field].append((prio, self.order, v))
+                        self.address_read = field == "site_address"
+                        hit = True
+                        break
         return hit
+
+    def _suburb(self, cells, text):
+        """The suburb on the line under a site address is part of it: "9 KINGSTON
+        BOULEVARD" then "HOPPERS CROSSING"."""
+        if not self.address_read or len(cells) != 1 or not _SUBURB.match(text) or _product(text):
+            return False
+        entries = self.found["site_address"]
+        last = max(range(len(entries)), key=lambda k: entries[k][1])
+        prio, order, v = entries[last]
+        entries[last] = (prio, order, f"{v}, {text}")
+        self.address_read = False
+        return True
 
     # -- lines --------------------------------------------------------------
     def _known(self, text):
@@ -846,8 +914,11 @@ class _Doc:
                     continue
                 self._flush(table)
                 table = None
+            if self._suburb(cells, text):
+                continue
             if self._fields(cells):
                 continue
+            self.address_read = False
             pieces = _column_pairs(cells)
             if pieces:
                 # "Barge Capping 9.80 m" and "Stop End Right 6.00 EA" side by side are two
@@ -905,12 +976,15 @@ class _Doc:
         # A summary figure is dropped when the cutting list has the same kind of item with the
         # same metres ("Gutter 73.40 m" and "115 Quad Gutter Slotted 73.40"); one the cutting
         # list doesn't account for (a box gutter board) stays on the quote.
-        covered = {}
+        covered, parts = {}, []
         for ln in lines:
             if ln["_cuts"]:
                 lm = sum(n * mm for n, mm in ln["_cuts"]) / 1000
                 covered.setdefault(ln["_family"] or ln["product"], []).extend(t for t in (ln["_total"], lm) if t)
-        dropped = [ln for ln in lines if ln["_source"] == "measured" and _covered(ln, covered)]
+                parts.append((ln["_family"] or ln["product"], _plain_words(ln["description"]),
+                              [n * mm / 1000 for n, mm in ln["_cuts"]]))
+        dropped = [ln for ln in lines if ln["_source"] == "measured"
+                   and (_covered(ln, covered) or _part_covered(ln, parts))]
         if dropped:
             notes.append("From the summary, not quoted (the cutting list covers it): "
                          + "; ".join(f"{ln['description']} {ln['quantity']} {ln['unit']}" for ln in dropped))
@@ -1014,7 +1088,7 @@ def _table_rows(page, t):
         for i, cell in enumerate(row.cells):
             if cell is None and i < len(columns) and columns[i] is not None and i < len(texts):
                 x0, _, x1, _ = columns[i]
-                texts[i] = _clean_cell(page.crop((x0, top, x1, bottom)).extract_text(x_tolerance=WORD_GAP))
+                texts[i] = _clean_cell(page.crop((x0, top, x1, bottom), strict=False).extract_text(x_tolerance=WORD_GAP))
     return rows
 
 
@@ -1036,10 +1110,19 @@ def _pdf_pages(raw):
                     summary += pairs
                     boxes.append(t.bbox)
             rest = page
+            # a table drawn past the page edge (Keyflash orders) is cut off at the edge,
+            # not a reason to give up on the document
             for box in boxes:
-                rest = rest.outside_bbox(box)
+                rest = rest.outside_bbox(box, strict=False)
             text = rest.extract_text(layout=True, x_tolerance=WORD_GAP) or ""
-            pages.append({"lines": text.splitlines(), "tables": tables, "summary": summary})
+            pages.append({
+                "lines": text.splitlines(), "tables": tables, "summary": summary,
+                # the whole page as read, and where each word sits (orders.py reads
+                # work order cards by position)
+                "text": page.extract_text(x_tolerance=WORD_GAP) or "",
+                "words": page.extract_words(x_tolerance=WORD_GAP),
+                "width": float(page.width),
+            })
     return pages
 
 
@@ -1076,4 +1159,22 @@ def read_document(raw, filename="", catalogue=None):
     has_text = any(re.search(r"[A-Za-z]{3}", ln) for p in pages for ln in p["lines"]) or any(p["tables"] for p in pages)
     if not has_text:
         raise UnreadableDocument(SCAN_MSG)
-    return parse_pages(pages, catalogue)
+    data = parse_pages(pages, catalogue)
+    # work orders, order labels, supplier order sheets and drawings: their lines come
+    # straight from the layout, with the MYOB code the document names or decides
+    from .orders import form_fields, read_orders
+
+    # an order form's customer and delivery address sit under headings, not after labels
+    for field, value in form_fields(pages).items():
+        if not data.get(field):
+            data[field] = value
+    found = read_orders(pages, filename, catalogue, data["lines"])
+    if found is not None:
+        data["lines"], notes = found
+        data["notes"] = "\n".join(n for n in [data.get("notes"), *notes] if n)
+    # everything the PDF says, so a person can check the lines against it
+    data["text"] = "\n\n".join(
+        f"--- Page {n} ---\n{p['text'].strip()}" if len(pages) > 1 else p["text"].strip()
+        for n, p in enumerate(pages, 1)
+    )
+    return data

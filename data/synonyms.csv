@@ -8,12 +8,15 @@ klip-lok,clip lock,confirmed by owner
 kliplok,clip lock,confirmed by owner
 roof screw,SDN4M6050-MF-P,confirmed by owner - code prefix; the colour picks the exact screw
 roofing screw,SDN4M6050-MF-P,confirmed by owner - code prefix; the colour picks the exact screw
+roofing screw 12x65,SDN4M6065-MF-P,general - remove if wrong: a length given picks that length (M6-11 x 65mm); the colour picks the exact screw
+roofing screw 12x50,SDN4M6050-MF-P,general - remove if wrong: a length given picks that length (M6 x 50mm); the colour picks the exact screw
 metal fascia,code:FASBCB,confirmed by owner - fascia board (never fascia cover); the colour picks the exact code
 fascia board,code:FASBCB,confirmed by owner - fascia board; the colour picks the exact code
 fascia,fascia board,confirmed by owner - fascia means fascia board (FASBCB); never fascia cover (FASCCB)
 roof batten,code:BATTENTC-,confirmed by owner - True Core battens BATTENTC-6 / BATTENTC-7.5 even when the report says zinc or Zincalume; pick 6 m or 7.5 m by the stock-length rule
 batten screw,SDH312040-MF,confirmed by owner
 batten zip,SDH312040-MF,confirmed by owner
+barge mould,barge mitre,"general - remove if wrong: estimation reports' ""Barge Moulds Left/Right"" are MYOB's BARGE MITRE LEFT/RIGHT HAND (BARMLH / BARMRH)"
 sisalation,RP-51MR-60,confirmed by owner
 sisolation,RP-51MR-60,confirmed by owner
 internal cast corner,CASINT90DCOL,confirmed by owner - the colour picks the exact code
@@ -28,6 +31,7 @@ zincalume,zinc,general - remove if wrong
 dp,downpipe,general - remove if wrong
 dia,round,general - remove if wrong
 tek,sds,general - remove if wrong
+teck,sds,"general - remove if wrong: ""Metal Teck Screws"" on estimation reports"
 rain head,rainhead,general - remove if wrong
 valley iron,valley,general - remove if wrong
 ali,aluminium,general - remove if wrong

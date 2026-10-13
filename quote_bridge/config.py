@@ -9,7 +9,13 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BACKEND_DIR / "data"
-FRONTEND_DIST = BACKEND_DIR.parent / "frontend" / "build"
+# The page's folder sits next to this one: RTOQ-Frontend in the split repos, frontend
+# in the original single-folder layout.
+FRONTEND_DIR = next(
+    (d for d in (BACKEND_DIR.parent / "RTOQ-Frontend", BACKEND_DIR.parent / "frontend") if d.is_dir()),
+    BACKEND_DIR.parent / "frontend",
+)
+FRONTEND_DIST = FRONTEND_DIR / "build"
 
 ITEMS_CACHE = DATA_DIR / "items.json"
 ITEMS_CSV = DATA_DIR / "items.csv"
