@@ -3,9 +3,11 @@ HTTP API used by the React frontend, plus serving the built frontend itself.
 """
 
 import threading
+from datetime import datetime
 
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.routing import PathConverter
+from werkzeug.utils import secure_filename
 
 from . import store
 from .config import (
@@ -20,6 +22,7 @@ from .config import (
     MYOB_USERNAME,
     MYOB_WAREHOUSE,
     QUOTE_ORDER_TYPE,
+    UPLOADS_DIR,
 )
 from .customers import find_customers
 from .myob import myob, myob_error
@@ -165,6 +168,24 @@ def customers():
         return jsonify({"error": str(exc)}), 400
 
 
+def _keep_upload(raw, filename):
+    """Save a copy of an uploaded document in data/uploads, named by when it came in
+    ("2026-10-14_103512_9_KINGSTON_BOULEVARD_ESTIMATION_REPORT.pdf"). A copy that can't
+    be saved is reported in the backend window, never a reason to refuse the document."""
+    try:
+        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        name = secure_filename(filename or "") or "document.pdf"
+        stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        path = UPLOADS_DIR / f"{stamp}_{name}"
+        n = 1
+        while path.exists():
+            n += 1
+            path = UPLOADS_DIR / f"{stamp}_{n}_{name}"
+        path.write_bytes(raw)
+    except OSError as exc:
+        print(f"  The upload {filename!r} could not be saved: {exc}", flush=True)
+
+
 @app.route("/api/extract", methods=["POST"])
 def extract():
     f = request.files.get("file")
@@ -173,6 +194,7 @@ def extract():
     raw = f.read()
     if len(raw) > 30 * 1024 * 1024:
         return jsonify({"error": "That file is over 30 MB. Split it into smaller PDFs."}), 400
+    _keep_upload(raw, f.filename)
 
     # Read on this computer: no AI service, nothing sent anywhere.
     try:

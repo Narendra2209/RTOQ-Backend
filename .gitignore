@@ -9,6 +9,9 @@ __pycache__/
 .env
 .env.backup
 
+# Customers' uploaded documents, kept on the server only
+data/uploads/
+
 # Left over from the unused Next.js backend (the real one is Flask/server.py):
 # 404 MB that must not go anywhere near the repo.
 node_modules/

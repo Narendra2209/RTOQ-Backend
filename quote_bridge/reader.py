@@ -1172,9 +1172,4 @@ def read_document(raw, filename="", catalogue=None):
     if found is not None:
         data["lines"], notes = found
         data["notes"] = "\n".join(n for n in [data.get("notes"), *notes] if n)
-    # everything the PDF says, so a person can check the lines against it
-    data["text"] = "\n\n".join(
-        f"--- Page {n} ---\n{p['text'].strip()}" if len(pages) > 1 else p["text"].strip()
-        for n, p in enumerate(pages, 1)
-    )
     return data

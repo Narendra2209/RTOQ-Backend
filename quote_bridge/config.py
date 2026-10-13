@@ -20,6 +20,8 @@ FRONTEND_DIST = FRONTEND_DIR / "build"
 ITEMS_CACHE = DATA_DIR / "items.json"
 ITEMS_CSV = DATA_DIR / "items.csv"
 SYNONYMS_CSV = DATA_DIR / "synonyms.csv"
+# A copy of every uploaded document. On Render this folder is wiped by each deploy.
+UPLOADS_DIR = DATA_DIR / "uploads"
 
 try:
     from dotenv import load_dotenv
