@@ -60,14 +60,15 @@ PASSWORD_MSG = "This PDF is password protected. Save or print it without the pas
 # --------------------------------------------------------------------------
 
 NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
-UNIT_WORD = (r"m2|m²|sq\.?\s?m|sqm|l/m|lm|lin\.?\s?m|mtrs?|metres?|meters?|m|nos?\.?|ea|each|pcs?"
+# "no.s" and "no's" as well as "no." and "nos" ("Pops  6 No.s" on some roof reports)
+UNIT_WORD = (r"m2|m²|sq\.?\s?m|sqm|l/m|lm|lin\.?\s?m|mtrs?|metres?|meters?|m|no(?:\.?'?s)?\.?|ea|each|pcs?"
              r"|pieces?|off|sheets?|shts?|lengths?|lgths?|rolls?|box(?:es)?|packs?|pkts?|bags?")
 UNIT_END = r"(?![a-z0-9²])"
 
 
 def _unit(word):
     """A unit as written ("mtrs", "no.", "sheets") -> LM, EA, SHT, M2, ROLL, BOX or PACK."""
-    w = re.sub(r"[\s.]", "", str(word or "").lower())
+    w = re.sub(r"[\s.']", "", str(word or "").lower())
     if not w:
         return ""
     if w in ("m2", "m²", "sqm") or w.startswith("sq"):
@@ -170,6 +171,7 @@ PRODUCTS = [
     ("rainhead", r"rain\s*heads?"),
     ("sump", r"\bsumps?\b"),
     ("pop", r"\bpops?\b|outlets?|nozzles?"),
+    ("whirlybird", r"whirly\s*-?\s*birds?|roof\s*vents?|ventilators?"),
     ("downpipe", r"down\s*pipes?|\bdps?\b"),
     ("gutter", r"gutter(?:s|ing)?|\beaves\b"),
     ("fascia", r"fascias?"),
@@ -183,7 +185,7 @@ PRODUCTS = [
 ]
 _PRODUCT_RX = [(name, re.compile(rx, re.I)) for name, rx in PRODUCTS]
 COUNTED = {"stop end", "spring clip", "over strap", "bracket", "corner", "screw", "rivet",
-           "rainhead", "sump", "pop"}
+           "rainhead", "sump", "pop", "whirlybird"}
 # Sold by the piece in a stock length: "6 x downpipe 3.0m" is six downpipes, not 18 m.
 PIECE_FAMILIES = {"downpipe", "batten"}
 
@@ -333,7 +335,8 @@ def _covered(line, covered):
         qty = float(line["quantity"])
     except (TypeError, ValueError):
         return False
-    return any(abs(qty - t) <= max(0.05, t * 0.01) for t in covered.get(line["_family"] or line["product"], ()))
+    totals = covered.get(line["_family"] or line["product"], []) + covered.get(("all", line["product"]), [])
+    return any(abs(qty - t) <= max(0.05, t * 0.01) for t in totals)
 
 
 # sizes and fold talk, which a summary and its cutting list word differently
@@ -976,13 +979,20 @@ class _Doc:
         # A summary figure is dropped when the cutting list has the same kind of item with the
         # same metres ("Gutter 73.40 m" and "115 Quad Gutter Slotted 73.40"); one the cutting
         # list doesn't account for (a box gutter board) stays on the quote.
-        covered, parts = {}, []
+        covered, parts, sums = {}, [], {}
         for ln in lines:
             if ln["_cuts"]:
                 lm = sum(n * mm for n, mm in ln["_cuts"]) / 1000
                 covered.setdefault(ln["_family"] or ln["product"], []).extend(t for t in (ln["_total"], lm) if t)
                 parts.append((ln["_family"] or ln["product"], _plain_words(ln["description"]),
                               [n * mm / 1000 for n, mm in ln["_cuts"]]))
+                if ln["product"]:
+                    sums.setdefault(ln["product"], []).append(ln["_total"] or lm)
+        # "Ridge 58.2 m" in a summary can be the ridge and the hips together, cut as two
+        # Roll Top Ridge items (7.20 and 51.00)
+        for product, metres in sums.items():
+            if len(metres) > 1:
+                covered[("all", product)] = [sum(metres)]
         dropped = [ln for ln in lines if ln["_source"] == "measured"
                    and (_covered(ln, covered) or _part_covered(ln, parts))]
         if dropped:
@@ -1080,14 +1090,20 @@ WORD_GAP = 1.5
 def _table_rows(page, t):
     """A ruled table's rows as text. A row drawn without column lines (the cut lengths under
     each item of a roof report's cutting list) has no cells past the first, so pdfplumber
-    returns it empty; its text is read under the header's columns instead."""
+    returns it empty; its text is read under the header's columns instead. A gap covered by
+    a cell from a row above is that cell merged down ("Corrugated Roof Area @ 22.5 / Degree
+    Pitch | 236.38 Sq.m"), so its figure is not read a second time for the row below."""
     rows = [[_clean_cell(c) for c in row] for row in t.extract(x_tolerance=WORD_GAP)]
     columns = t.rows[0].cells if t.rows else []
+    drawn = [c for row in t.rows for c in row.cells if c is not None]
     for texts, row in zip(rows, t.rows):
         _, top, _, bottom = row.bbox
         for i, cell in enumerate(row.cells):
             if cell is None and i < len(columns) and columns[i] is not None and i < len(texts):
                 x0, _, x1, _ = columns[i]
+                mx, my = (x0 + x1) / 2, (top + bottom) / 2
+                if any(a <= mx <= c and b < top - 1 and my <= d for a, b, c, d in drawn):
+                    continue
                 texts[i] = _clean_cell(page.crop((x0, top, x1, bottom), strict=False).extract_text(x_tolerance=WORD_GAP))
     return rows
 
