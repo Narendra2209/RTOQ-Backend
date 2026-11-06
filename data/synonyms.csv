@@ -6,10 +6,24 @@ trimdek,5-rib,confirmed by owner
 trim deck,5-rib,confirmed by owner
 klip-lok,clip lock,confirmed by owner
 kliplok,clip lock,confirmed by owner
+klip-lok clip,code:CLOKCLIP,"general - remove if wrong: roof reports' ""Klip-Lok Clips"" are the clips the sheets are fixed with (CLIPLOK CLIP), not Clip Lock sheets"
+kliplok clip,code:CLOKCLIP,general - remove if wrong: the clips Klip-Lok sheets are fixed with
+clip lock clip,code:CLOKCLIP,general - remove if wrong: the clips Klip-Lok sheets are fixed with
+clip lok clip,code:CLOKCLIP,"general - remove if wrong: ""Clip Lok Clips"" / ""Clip-Lok Clips"", the clips Klip-Lok sheets are fixed with"
+clip lok,clip lock,general - remove if wrong: Clip Lok is Klip-Lok (CLIP LOCK sheets)
+whirlybird,code:VESP30,general - remove if wrong: whirlybirds are the SPINAWAY VENT 300MM (VESP30..); the colour picks the exact code
+whirly bird,code:VESP30,general - remove if wrong: whirlybirds are the SPINAWAY VENT 300MM (VESP30..); the colour picks the exact code
 roof screw,SDN4M6050-MF-P,confirmed by owner - code prefix; the colour picks the exact screw
 roofing screw,SDN4M6050-MF-P,confirmed by owner - code prefix; the colour picks the exact screw
 roofing screw 12x65,SDN4M6065-MF-P,general - remove if wrong: a length given picks that length (M6-11 x 65mm); the colour picks the exact screw
 roofing screw 12x50,SDN4M6050-MF-P,general - remove if wrong: a length given picks that length (M6 x 50mm); the colour picks the exact screw
+roofing screw 12x25,SDN4M6025-MF-P,general - remove if wrong: a length given picks that length (M6-11 x 25mm); the colour picks the exact screw
+roofing screw 25mm,SDN4M6025-MF-P,general - remove if wrong: a length given picks that length (M6-11 x 25mm); the colour picks the exact screw
+screw 12x25,SDN4M6025-MF-P,"general - remove if wrong: ""12x25 Metal Teck Screws"" are the 25mm screw (M6-11 x 25mm, box of 500); the colour picks the exact screw"
+screw 25mm,SDN4M6025-MF-P,"general - remove if wrong: ""25mm Screws"" are the 25mm screw (M6-11 x 25mm, box of 500); the colour picks the exact screw"
+nail strip screw,NS10X25S,general - remove if wrong: keeps nail strip screws off the 25mm roofing screw
+nailstrip screw,NS10X25S,general - remove if wrong: keeps nail strip screws off the 25mm roofing screw
+standing seam screw,SS10X25S,general - remove if wrong: keeps standing seam screws off the 25mm roofing screw
 metal fascia,code:FASBCB,confirmed by owner - fascia board (never fascia cover); the colour picks the exact code
 fascia board,code:FASBCB,confirmed by owner - fascia board; the colour picks the exact code
 fascia,fascia board,confirmed by owner - fascia means fascia board (FASBCB); never fascia cover (FASCCB)

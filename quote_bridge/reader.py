@@ -146,7 +146,8 @@ _COLOUR_RX = [
 PROFILES = [
     (r"custom\s*orb|corrugated|corodek|\bcorro\b", "Corrugated"),
     (r"trim\s*-?\s*dek|trimdek|\b5\s*-?\s*rib\b", "Trimdek"),
-    (r"klip\s*-?\s*lok|clip\s*-?\s*lock", "Klip-Lok"),
+    # Klip-Lok, Kliplok, Clip Lock, Clip-Lok, Cliplok
+    (r"klip\s*-?\s*lok|clip\s*-?\s*lo(?:c?k)", "Klip-Lok"),
     (r"spandek", "Spandek"),
     (r"longline", "Longline"),
     (r"\bquad\b", "Quad"),
@@ -160,6 +161,8 @@ PROFILES = [
 PRODUCTS = [
     ("stop end", r"stop\s*-?\s*ends?"),
     ("spring clip", r"spring\s*clips?"),
+    # "Klip-Lok Clips  1361 Nos" are the clips the sheets are fixed with, not Klip-Lok sheets
+    ("roof clip", r"(?:klip|clip)\s*-?\s*lo(?:c?k)\s*clips?\b"),
     ("over strap", r"over\s*straps?"),
     ("bracket", r"brackets?"),
     ("corner", r"corners?|\bangles?\b"),
@@ -180,11 +183,13 @@ PRODUCTS = [
     ("valley", r"valleys?"),
     ("barge", r"\bbarges?\b|\brakes?\b|\bverges?\b"),
     ("flashing", r"flashings?|\baprons?\b|cappings?|parapet|soakers?|\bcaps?\b"),
+    # "MET-LOK .42 CB" is what Metfold's roof reports call the Klip-Lok sheet in the cutting list
     ("roof sheet", r"roof(?:ing)?\s*sheets?|\bsheets?\b|sheeting|corrugated|custom\s*orb|mini\s*orb|corodek"
-                   r"|trim\s*-?\s*dek|\b5\s*-?\s*rib\b|klip\s*-?\s*lok|clip\s*-?\s*lock|spandek|longline|metrib"),
+                   r"|trim\s*-?\s*dek|\b5\s*-?\s*rib\b|klip\s*-?\s*lok|clip\s*-?\s*lo(?:c?k)|met\s*-?\s*lok|spandek"
+                   r"|longline|metrib"),
 ]
 _PRODUCT_RX = [(name, re.compile(rx, re.I)) for name, rx in PRODUCTS]
-COUNTED = {"stop end", "spring clip", "over strap", "bracket", "corner", "screw", "rivet",
+COUNTED = {"stop end", "spring clip", "roof clip", "over strap", "bracket", "corner", "screw", "rivet",
            "rainhead", "sump", "pop", "whirlybird"}
 # Sold by the piece in a stock length: "6 x downpipe 3.0m" is six downpipes, not 18 m.
 PIECE_FAMILIES = {"downpipe", "batten"}
@@ -224,7 +229,28 @@ INHERIT = {
 }
 MAIN_FIELDS = ("colour", "material", "thickness", "profile")
 # A colour or material given for the whole document ("Colour: Monument") fills these.
-GLOBAL_FAMILIES = {"gutter", "fascia", "flashing", "roof sheet", "downpipe"}
+# A whirlybird is Colorbond in the roof's colour (VESP30DW for a Dover White roof).
+GLOBAL_FAMILIES = {"gutter", "fascia", "flashing", "roof sheet", "downpipe", "whirlybird"}
+# A downpipe size a report gives once ("Downpipes: Considered 100x50mm Downpipes") is
+# passed to these: a 100x50 downpipe takes a 100x50 pop, not a 100 round one.
+SIZED = {"downpipe", "pop"}
+# "100x50mm", "100 x 75" (not "40mm X 7.5M", a batten and its stock length)
+SIZE = re.compile(r"(?<![\d.])(\d{2,3})\s*(?:mm)?\s*[x×]\s*(\d{2,3})(?![\d.])\s*(?:mm)?", re.I)
+# a round downpipe: "90mm Round", "90 DIA", "Ø90"
+ROUND_SIZE = re.compile(r"(?<![\d.])(\d{2,3})\s*(?:mm)?\s*(?:dia(?:meter)?\b\.?|ø|round\b)|(?:ø|\bdia\b\.?)\s*(\d{2,3})(?![\d.])",
+                        re.I)
+# A box gutter's width and depth: "(500Wx200D)", "(300Wx100)MM", "600wide x 300deep". A
+# report may give it once in its notes ("Box Gutter: Box Gutter (500Wx200D) as per Roof
+# Plan") and call the item just "Box Gutter" on the cutting list; orders._improve works
+# the girth out from it.
+BOX_GUTTER = re.compile(r"\bbox\s*-?\s*gutters?\b", re.I)
+BOX_SIZE = re.compile(r"(?<![\d.])(\d{2,4})\s*(?:mm\s*)?(?:w|wide)\s*[x×]\s*(\d{2,4})(?![\d.])", re.I)
+
+
+def _no_other_number(text):
+    """Is a size all the numbers there are? "Considered 100x50mm Downpipes" yes,
+    "100x75 x 6" no (a count as well)."""
+    return not re.search(r"\d", ROUND_SIZE.sub(" ", SIZE.sub(" ", text)))
 
 
 def describe(text):
@@ -263,6 +289,13 @@ def describe(text):
         lengths.append(int(m.group(1) or m.group(2)))
     if lengths:
         out["length_mm"] = max(lengths)
+    m = SIZE.search(low)
+    if m:
+        out["size"] = f"{m.group(1)}x{m.group(2)}"
+    else:
+        m = ROUND_SIZE.search(low)
+        if m:
+            out["size"] = f"{m.group(1) or m.group(2)} round"
     product = _product(low)
     if product:
         out["product"] = product
@@ -420,24 +453,36 @@ _FIGURE = re.compile(rf"^({NUM})\s*({UNIT_WORD}|qty){UNIT_END}\.?$", re.I)
 def _summary_pairs(rows):
     """A roof report's summary table ("Gutter | 73.40 m | Stop End Left | 6.00 EA") as
     "item figure" pieces, or [] when the table isn't one. A cell repeated across merged
-    columns counts once; a label with no figure after it (the roof pitch) is left out."""
-    pieces, seen = [], 0
+    columns counts once; a label with no figure after it (the roof pitch) is left out.
+    A label too long for its cell can wrap onto a row of its own ("Standard Rafter" then
+    "Brackets", with "128 Nos" drawn down beside both): words alone in a row, each under
+    a label of the row above whose figure's cell reaches down into this row (None, from
+    _table_rows), are the end of that label. A label with an empty figure cell of its
+    own is another item, and is left out like the pitch."""
+    pieces, seen, above = [], 0, {}   # above: label column -> (piece, figure column)
     for row in rows:
         cells = []
-        for c in row:
-            if c and (not cells or cells[-1] != c):
-                cells.append(c)
+        for i, c in enumerate(row):
+            if c and (not cells or cells[-1][1] != c):
+                cells.append((i, c))
+        if cells and all(i in above and not _FIGURE.match(c) and above[i][1] < len(row) and row[above[i][1]] is None
+                         for i, c in cells):
+            for i, c in cells:
+                pieces[above[i][0]][0] += f" {c}"
+            continue
         seen += len(cells)
-        label = ""
-        for c in cells:
+        label, at, above = "", None, {}
+        for i, c in cells:
             m = _FIGURE.match(c)
             if not m:
-                label = c
+                label, at = c, i
                 continue
             if re.search(r"[A-Za-z]{2}", label):
                 unit = "EA" if m.group(2).lower() == "qty" else m.group(2)
-                pieces.append(f"{label} {m.group(1)} {unit}")
+                above[at] = (len(pieces), i)
+                pieces.append([label, f"{m.group(1)} {unit}"])
             label = ""
+    pieces = [f"{label} {figure}" for label, figure in pieces]
     return pieces if len(pieces) >= 3 and 2 * len(pieces) >= 0.6 * seen else []
 
 
@@ -557,11 +602,13 @@ class _Doc:
         self.drawing = False      # the rest of this page is a drawing, not lines to quote
         self.table_line = None    # the last item read from a table, for the cut lengths under it
         self.address_read = False  # the line before was a site address: its suburb may follow
+        self.address_more = None   # (priority, text so far, lines left) of an address not finished yet
         self.order = 0
 
     def new_page(self):
         self.carry = self.open_cut is not None
         self.drawing = False
+        self.address_more = None
 
     # -- header fields ------------------------------------------------------
     def _fields(self, cells):
@@ -594,7 +641,37 @@ class _Doc:
                         self.address_read = field == "site_address"
                         hit = True
                         break
+                    if v and i == 0 and len(texts) == 1 and not hit:
+                        # "Site Address BACCHUS MARSH GRAMMAR": a place first, its street and
+                        # suburb on the lines under it (_address_more)
+                        self.address_more = (prio, v, 3)
+                        hit = True
+                        break
         return hit
+
+    def _address_more(self, text):
+        """The lines under a site address that started with a place name: "WOODLEA CAMPUS
+        111 FRONTIER", "AVENUE, AINTREE 3336 (North wing)". Taken until the address has
+        its street or postcode, for three lines at most; a line that looks like anything
+        else ends it and is read as usual."""
+        if not self.address_more:
+            return False
+        prio, value, left = self.address_more
+        self.address_more = None
+        if ":" in text or len(text) > 60 or _product(text) or NOISE.search(text) or PHONE.search(text):
+            return False
+        value = f"{value} {text}"
+        postcode = re.search(r"\b\d{4}\b", text)
+        if postcode or STREET.search(value):
+            self.order += 1
+            self.found["site_address"].append((prio, self.order, value))
+            # a street with no suburb yet: the suburb may be on the next line (_suburb)
+            self.address_read = not postcode
+            return True
+        if left > 1:
+            self.address_more = (prio, value, left - 1)
+            return True
+        return False
 
     def _suburb(self, cells, text):
         """The suburb on the line under a site address is part of it: "9 KINGSTON
@@ -722,8 +799,12 @@ class _Doc:
             if not product:
                 return None
             family = _family(product, label)
-        attrs = {k: v for k, v in describe(f"{label} {rest}").items()
-                 if k in ("material", "colour", "profile", "thickness", "length_mm")}
+        keep = ("material", "colour", "profile", "thickness", "length_mm")
+        # "Downpipes: Considered 100x50mm Downpipes", "Pops: 90mm Round" (but not
+        # "Downpipe: 100x75 x 6", a count)
+        if family == "downpipe" and _no_other_number(rest):
+            keep += ("size",)
+        attrs = {k: v for k, v in describe(f"{label} {rest}").items() if k in keep}
         if not attrs:
             return None
         return family, attrs
@@ -771,11 +852,17 @@ class _Doc:
                     self.notes.append(raw)   # a figure the reader doesn't know, kept for the person
                 return
             spec = self._spec(label, rest)
-            if spec:
-                family, attrs = spec
-                have = self.spec.setdefault(family, {})
-                for k, v in attrs.items():
-                    have.setdefault(k, v)
+            box = BOX_SIZE.search(rest) if BOX_GUTTER.search(f"{label} {rest}") else None
+            if box:
+                # "Box Gutter: Box Gutter (500Wx200D) as per Roof Plan": the size of the box
+                # gutter the cutting list names without one
+                self.spec.setdefault("box gutter", {}).setdefault("box_size", f"{box.group(1)}x{box.group(2)}")
+            if spec or box:
+                if spec:
+                    family, attrs = spec
+                    have = self.spec.setdefault(family, {})
+                    for k, v in attrs.items():
+                        have.setdefault(k, v)
                 self.notes.append(raw)
                 self.open_cut = None
                 return
@@ -917,6 +1004,8 @@ class _Doc:
                     continue
                 self._flush(table)
                 table = None
+            if self._address_more(text):
+                continue
             if self._suburb(cells, text):
                 continue
             if self._fields(cells):
@@ -1017,6 +1106,13 @@ class _Doc:
         }
 
     def _inherit(self, lines):
+        # the downpipe size: from the notes ("Downpipes: Considered 100x50mm Downpipes"),
+        # else from the downpipe lines when they all give the same one ("Downpipe 100x50")
+        size = self.spec.get("downpipe", {}).get("size")
+        if not size:
+            sizes = {describe(ln["description"]).get("size") for ln in lines if ln["product"] == "downpipe"} - {None}
+            size = sizes.pop() if len(sizes) == 1 else None
+        box_size = self.spec.get("box gutter", {}).get("box_size")
         main = {}
         for ln in lines:
             fam = ln["_family"]
@@ -1050,6 +1146,14 @@ class _Doc:
             # the stock length a report says battens are taken in (7.5 m) picks the batten
             if fam == "batten" and ln["product"] == "batten" and not ln.get("length_mm"):
                 ln["length_mm"] = self.spec.get("batten", {}).get("length_mm")
+            if size and ln["product"] in SIZED and not ln.get("size") and "size" not in describe(ln["description"]):
+                ln["size"] = size
+                if ln["product"] != "downpipe":
+                    ln["inherited"].append("size")
+            # "Box Gutter, - 3/6850" takes the box gutter size the notes give (500x200)
+            if (box_size and ln["product"] == "gutter" and BOX_GUTTER.search(ln["description"])
+                    and not BOX_SIZE.search(ln["description"])):
+                ln["box_size"] = box_size
 
     def _finish(self, ln):
         cuts, total, label = ln.pop("_cuts"), ln.pop("_total"), ln.pop("_label")
@@ -1092,8 +1196,13 @@ def _table_rows(page, t):
     each item of a roof report's cutting list) has no cells past the first, so pdfplumber
     returns it empty; its text is read under the header's columns instead. A gap covered by
     a cell from a row above is that cell merged down ("Corrugated Roof Area @ 22.5 / Degree
-    Pitch | 236.38 Sq.m"), so its figure is not read a second time for the row below."""
-    rows = [[_clean_cell(c) for c in row] for row in t.extract(x_tolerance=WORD_GAP)]
+    Pitch | 236.38 Sq.m"), so its figure is not read a second time for the row below;
+    that gap is None in the row, every other empty cell "".
+    A header cell drawn across several columns names all of them: "Item Description" over
+    the narrow gap and the wide cell each item's text is in, "Qty" over the cell its
+    figure is in (the BACCHUS MARSH GRAMMAR report's cutting list)."""
+    extracted = t.extract(x_tolerance=WORD_GAP)
+    rows = [[_clean_cell(c) for c in row] for row in extracted]
     columns = t.rows[0].cells if t.rows else []
     drawn = [c for row in t.rows for c in row.cells if c is not None]
     for texts, row in zip(rows, t.rows):
@@ -1103,8 +1212,16 @@ def _table_rows(page, t):
                 x0, _, x1, _ = columns[i]
                 mx, my = (x0 + x1) / 2, (top + bottom) / 2
                 if any(a <= mx <= c and b < top - 1 and my <= d for a, b, c, d in drawn):
+                    # None, not "": _summary_pairs tells a wrapped label by it
+                    texts[i] = None
                     continue
                 texts[i] = _clean_cell(page.crop((x0, top, x1, bottom), strict=False).extract_text(x_tolerance=WORD_GAP))
+    for raw, texts in zip(extracted[:4], rows[:4]):
+        if _header_roles(texts):
+            for i in range(1, len(texts)):
+                if raw[i] is None and not texts[i] and texts[i - 1]:
+                    texts[i] = texts[i - 1]
+            break
     return rows
 
 

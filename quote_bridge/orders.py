@@ -30,9 +30,26 @@ from collections import defaultdict
 
 from .matching import code_key, normalise
 from .quoting import DEFAULT_COLOUR, UNCOLOURED
-from .reader import _tidy, describe
+from .reader import BOX_GUTTER, BOX_SIZE, _tidy, describe
 
 COLOUR_NOTE = f"colour not given, {DEFAULT_COLOUR} taken"
+
+# Flashings a roof report names without a girth or folds ("Apron Std,", "Parapet Capping,"):
+# the owner's standard size for each, in the report's colour (FC240G2F-IR on an Ironstone
+# roof). A girth and folds on the report itself ("Apron Flashing 350 cut 3 bend") win.
+STANDARD_FLASHINGS = [
+    (re.compile(r"\bparapet", re.I), "parapet capping", 240, 4),   # FC240G4F
+    (re.compile(r"\baprons?\b", re.I), "apron", 240, 2),           # FC240G2F
+]
+
+# A box gutter a roof report gives by width and depth only ("Box Gutter (500Wx200D)", the
+# cutting list just "Box Gutter") is a custom flashing too: base, two sides and the two
+# edges at the top, 4 folds. The edges together are 100, as on the reports that give both
+# ("Box gutter 600 Cut 4 bend, (300Wx100)MM": 300 + 2 x 100 + 100 = 600 girth).
+BOX_GUTTER_EDGES = 100
+BOX_GUTTER_FOLDS = 4
+# a box gutter's board, receiver or overflow is not the gutter itself
+NOT_BOX_GUTTER = re.compile(r"\b(?:boards?|receivers?|overflows?|dambusters?|hangers?|supports?|brackets?)\b", re.I)
 
 # --------------------------------------------------------------------------
 # What the catalogue's codes are made of
@@ -791,6 +808,42 @@ def _improve(lines, idx):
                           code_reason=f"Girth {g} in the {band} girth band, {f} folds{note}: check it")
                 changed = True
             continue
+        desc = str(ln.get("description") or "")
+        if (ln.get("product") == "gutter" and not ln.get("girth_mm") and BOX_GUTTER.search(desc)
+                and not NOT_BOX_GUTTER.search(desc)):
+            # "Box Gutter (500Wx200D)", or "Box Gutter" with the size from the notes ("500x200")
+            m = BOX_SIZE.search(desc)
+            size = m.groups() if m else str(ln.get("box_size") or "").split("x")
+            if len(size) == 2 and all(s.isdigit() for s in size):
+                w, d = int(size[0]), int(size[1])
+                g = w + 2 * d + BOX_GUTTER_EDGES
+                try:
+                    f = int(float(ln.get("folds"))) if ln.get("folds") else BOX_GUTTER_FOLDS
+                except (TypeError, ValueError):
+                    f = BOX_GUTTER_FOLDS
+                codes, band, assumed = idx.flashing_codes(text, g, f)
+                if codes:
+                    where = "" if m else "the report's notes give the box gutter as "
+                    in_band = f", in the {band} girth band" if band != g else ""
+                    note = f"; {COLOUR_NOTE}" if assumed else ""
+                    ln.update(girth_mm=g, folds=f, codes=codes, code_fill="low",
+                              code_reason=f"No girth on the report: {where}{w}W x {d}D, so {w} + 2 x {d} + "
+                                          f"{BOX_GUTTER_EDGES} for the edges = {g} girth{in_band}, {f} folds"
+                                          f"{note}: check it")
+                    changed = True
+                    continue
+        if ln.get("product") == "flashing" and not ln.get("girth_mm") and not ln.get("folds"):
+            standard = next((s for s in STANDARD_FLASHINGS if s[0].search(str(ln.get("description") or ""))), None)
+            if standard:
+                _, name, g, f = standard
+                codes, band, assumed = idx.flashing_codes(text, g, f)
+                if codes:
+                    note = f"; {COLOUR_NOTE}" if assumed else ""
+                    ln.update(girth_mm=g, folds=f, codes=codes, code_fill="low",
+                              code_reason=f"No girth or folds on the report: the standard {name}, {g} girth "
+                                          f"{f} folds{note}: check it")
+                    changed = True
+                continue
         m = SIZE_TITLE.search(str(ln.get("description") or ""))
         if m and _product_of(m.group(1)) == "sump" and len(_dims(m.group(2))) == 2:
             # "Sump 300x300": no depth, so every height of the size band is offered

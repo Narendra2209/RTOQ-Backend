@@ -8,7 +8,7 @@ import re
 from collections import Counter
 
 from . import store
-from .matching import PREFIX_WEIGHT, code_key, tokens
+from .matching import PREFIX_WEIGHT, code_key, screw_size_last, tokens
 from .reader import COLOURS, COUNTED
 
 # With no AI to choose, every line gets the catalogue item that fits it best, marked
@@ -72,8 +72,14 @@ def _query_line(ln):
     # "Sisalation (72Sqm cover)": how much a roll covers, not a size of the item
     desc = re.sub(r"\(\s*\d+(?:\.\d+)?\s*(?:sq\.?\s*m|sqm|m2|m²)\s*cover\s*\)", " ", desc, flags=re.I)
     desc = re.sub(r"\b(\d{2,4})\s*(?:mm\s*)?cut\b(?!\s*(?:list|to|lengths?))", r"\1 girth", desc, flags=re.I)
+    if ln.get("product") == "screw":
+        desc = screw_size_last(desc)   # "12x25 Metal Teck Screws" -> "Metal Teck Screws 12x25"
     desc = re.sub(r"[\s,;-]+$", "", re.sub(r"\s+", " ", desc)).strip()
     return dict(ln, description=desc)
+
+
+# a size in a pop's own wording: "100x50 Pops", "90 Round Pop"
+_SIZE_WORDS = re.compile(r"(?<![\d.])\d{2,3}(?![\d.])")
 
 
 # What the line itself says. Material, colour and profile it only took from elsewhere
@@ -166,7 +172,7 @@ class _Query:
     def __init__(self, ln):
         cat = store._catalogue
         self.ln = ln
-        own = tuple(f for f in ("material", "colour", "profile") if f not in (ln.get("inherited") or ()))
+        own = tuple(f for f in ("material", "colour", "profile", "size") if f not in (ln.get("inherited") or ()))
         _, self.pins = cat._groups(cat.query_text({k: ln.get(k) for k in SAID_FIELDS}))
         # "product" is the reader's own label for the line, already in its description
         self.full = tokens(cat.query_text({k: v for k, v in ln.items() if k != "product"}))
@@ -388,6 +394,12 @@ def _pick(ln, cat):
     if str(ln.get("description") or "").startswith("Cut list"):
         ln["match_reason"] = "This cut list doesn't say what item it is: pick one from the list"
         return
+    if ln.get("product") == "pop" and not ln.get("size") and not _SIZE_WORDS.search(str(ln.get("description") or "")):
+        # a pop is the downpipe's size (100X50RECPOP, 90ROUPOP...): with no size anywhere
+        # in the document any one of them would be a guess
+        ln["match_reason"] = ("The document doesn't give the downpipe size, so the pop can't be told: "
+                              "pick the one that suits the downpipes")
+        return
 
     q = _Query(_query_line(ln))
     fits = []
@@ -534,6 +546,16 @@ def _fit_unit(ln, item):
             return
         if qty > 0:
             ln["unit_warning"] = f"Sold in packs of {size}: is {_fmt(qty)} the number of packs? Check the quantity"
+            return
+    if size and _unit_key(uom) == "EA" and _unit_key(unit) in ("BOX", "PACK"):
+        # "Roofing Screws  10 Box": already the number of packs, and one of the item is a pack
+        try:
+            qty = float(ln.get("quantity") or 0)
+        except (TypeError, ValueError):
+            qty = 0
+        if 0 < qty < size:
+            ln["qty_note"] = f"{_fmt(qty)} {'boxes' if _unit_key(unit) == 'BOX' else 'packs'} of {size}"
+            ln["unit"] = uom
             return
     if not unit or _unit_key(unit) == _unit_key(uom):
         return

@@ -55,6 +55,17 @@ def _mm(metres):
     return str(int(round(float(metres) * 1000)))
 
 
+# "12x25 Metal Teck Screws", "25mm screw": a screw's size written before its name
+SCREW_SIZE_FIRST = re.compile(r"^\s*(\d{1,2}\s*[x×-]\s*\d{2,3}(?:\s*mm)?|\d{2,3}\s*mm)\s+((?=.*\bscrews?\b)\S.*)$", re.I)
+
+
+def screw_size_last(text):
+    """A screw's size moved after its name, the way synonyms.csv writes it ("roofing
+    screw 12x65", "screw 25mm"): "25mm Screws" -> "Screws 25mm". Anything else as it is."""
+    m = SCREW_SIZE_FIRST.match(str(text or ""))
+    return f"{m.group(2)} {m.group(1)}" if m else text
+
+
 def normalise(text):
     # "™" would turn into "TM" and join the word before it ("CLASSIC CREAM™" -> "creamtm")
     text = str(text or "").replace("™", " ").replace("℠", " ")
@@ -273,6 +284,8 @@ class Catalogue:
             parts.append(f"{_num(line['folds'])} folds")
         if line.get("length_mm"):
             parts.append(_num(line["length_mm"]))
+        if line.get("size"):
+            parts.append(str(line["size"]))
         return " ".join(parts)
 
     def _cand(self, it):
@@ -288,7 +301,7 @@ class Catalogue:
         # inherited from elsewhere in the document ("115 Quad Gutter" on a spring clip)
         # count for half, and owner mappings by code apply only to what it says
         # ("Metal Fascia" on a fascia corner must not pull in fascia covers).
-        said_fields = ("description", "product", "thickness", "girth_mm", "folds", "length_mm")
+        said_fields = ("description", "product", "thickness", "girth_mm", "folds", "length_mm", "size")
         said, pins = self._groups(self.query_text({k: line.get(k) for k in said_fields}))
         said = set(said)
         scores = defaultdict(float)
@@ -350,7 +363,7 @@ class Catalogue:
                     break
                 out.append(self._cand(self.items[i]))
                 seen.add(self.items[i]["code"])
-        for c in self.shortlist({"description": q}, top=limit):
+        for c in self.shortlist({"description": screw_size_last(q)}, top=limit):
             if len(out) >= limit:
                 break
             if c["code"] not in seen:
