@@ -5,22 +5,23 @@
 services:
   - type: web
     name: rtoq-backend
-    runtime: python
+    runtime: node
     # "free" works for trying it out, but it sleeps after 15 minutes idle and 512 MB
     # is tight for a 30,000-item catalogue plus reading a PDF.
     plan: starter
     region: singapore
-    buildCommand: pip install -r requirements.txt
-    # One worker on purpose: the item catalogue, the sync progress and the MYOB login
+    buildCommand: npm ci
+    # One process on purpose: the item catalogue, the sync progress and the MYOB login
     # all live in this process's memory, and MYOB only allows a few API logins at once,
-    # so a second worker would hold its own copy of each. Threads handle the waiting.
-    # The timeout covers a big PDF and MYOB's own 180s call timeout.
-    startCommand: gunicorn wsgi:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 300
+    # so a second process would hold its own copy of each. server.js listens on
+    # 0.0.0.0:$PORT when Render runs it (Render sets RENDER and PORT), and gives a request
+    # 300 s, which covers a big PDF and MYOB's own 180 s call timeout.
+    startCommand: node server.js
     # Reads local state only, so Render's checks don't use up MYOB API logins.
     healthCheckPath: /api/status
     envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.0"
+      - key: NODE_VERSION
+        value: "22.20.0"
 
       # The static site's address, e.g. https://rtoq-frontend.onrender.com
       # (no slash on the end). Fill this in after the frontend is deployed.
@@ -52,3 +53,37 @@ services:
         value: "24.200.001"
       - key: QUOTE_ORDER_TYPE
         value: QT
+
+      # Quotes from mail with "Connect Google" on the page: the OAuth client, with the
+      # page's address (FRONTEND_ORIGIN, e.g. https://rtoq-frontend.onrender.com) as a
+      # redirect URI.
+      # The sign-in is kept in data/, which each deploy wipes: press Connect Google again
+      # after a deploy.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      # "Connect Microsoft": the Azure app registration, with the same page address as a
+      # Web redirect URI
+      - key: MICROSOFT_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_CLIENT_SECRET
+        sync: false
+      - key: MICROSOFT_TENANT
+        value: common
+
+      # Quotes from mail: the mailbox checked every minute for PDFs to quote. Leave
+      # MAIL_IMAP_HOST blank to turn it off. See .env.example.
+      - key: MAIL_IMAP_HOST
+        sync: false
+      - key: MAIL_USERNAME
+        sync: false
+      - key: MAIL_PASSWORD
+        sync: false
+      - key: MAIL_DEFAULT_CUSTOMER
+        sync: false
+      # Only mail from these addresses is read (comma-separated)
+      - key: MAIL_ALLOWED_SENDERS
+        sync: false
+      - key: MAIL_FOLDER
+        value: INBOX

@@ -1,9 +1,8 @@
 # This file must live in backend/ itself: when backend/ is its own git repo the
 # .gitignore one folder up is outside it and does nothing.
 
-.venv/
-__pycache__/
-*.pyc
+# Installed by npm install / npm ci (package-lock.json is kept)
+node_modules/
 
 # Settings with passwords and keys. Set these in the Render dashboard instead.
 .env
@@ -11,8 +10,12 @@ __pycache__/
 
 # Customers' uploaded documents, kept on the server only
 data/uploads/
-
-# Left over from the unused Next.js backend (the real one is Flask/server.py):
-# 404 MB that must not go anywhere near the repo.
-node_modules/
-.next/
+# Who mailed what, and the quotes made from it (src/mailbox.js)
+data/mail_log.json
+data/mail_log.json.tmp
+# The mailbox sign-ins from "Connect Google" / "Connect Microsoft" (src/signin.js):
+# as secret as passwords
+data/signins.json
+data/signins.json.tmp
+data/google_token.json
+data/google_token.json.tmp

@@ -5,15 +5,15 @@
   "type": "module",
   "description": "Quote Bridge backend: reads a PDF on this computer, matches MYOB item codes, creates the quote.",
   "scripts": {
-    "setup": "python -m pip install -r requirements.txt",
-    "dev": "python server.py",
-    "start": "python server.py"
+    "dev": "node server.js",
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "dependencies": {
-    "@next/env": "^15.5.4",
-    "next": "^15.5.4",
-    "pdfjs-dist": "4.10.38",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "imapflow": "^2.15.0",
+    "mailparser": "^3.15.5",
+    "pdfjs-dist": "4.10.38"
   }
 }
